@@ -6,3 +6,7 @@ allowBuilds:
 # miniflare's undici before 7.30.1 has a denial-of-service advisory.
 overrides:
   undici: '>=7.30.1 <8'
+  # Advisories in indirect dependencies (vite, ws, semver).
+  vite: '>=8.3.7 <9'
+  ws@8: '>=8.23.0 <9'
+  semver@7: '>=7.8.6 <8'
