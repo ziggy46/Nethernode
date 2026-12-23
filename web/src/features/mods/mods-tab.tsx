@@ -34,6 +34,7 @@ import { loaderName } from "../servers/format";
 import { DropOverlay, useFileDrop } from "../uploads/drop";
 import { bytes } from "../uploads/format";
 import { enqueue } from "../uploads/store";
+import { ClientPack } from "./client-pack";
 import { ModpackCard } from "./modpack-card";
 
 const modsKey = (serverId: string) => ["mods", serverId] as const;
@@ -142,6 +143,7 @@ export default function ModsTab({ server }: { server: Server }) {
           <Upload />
           Upload
         </Button>
+        {!server.modpack && loader && <ClientPack server={server} disabled={enabled === 0} />}
         <Button size="mini" variant="primary" onClick={() => setAdding(true)}>
           <PackagePlus />
           Add mods
@@ -315,21 +317,35 @@ function AddMods({
               kind={ProjectKind.MOD}
               mcVersion={mcVersion}
               loader={loader || undefined}
-              action={(p) =>
-                installed.has(p.id) || started.has(p.id) ? (
-                  <Badge tone="success" icon={<CircleCheck className="size-3" />}>
-                    {started.has(p.id) ? "Installing" : "Installed"}
-                  </Badge>
-                ) : (
-                  <Button
-                    size="mini"
-                    disabled={install.isPending}
-                    onClick={() => install.mutate({ id: p.id, title: p.title })}
-                  >
-                    Install
-                  </Button>
-                )
-              }
+              action={(p) => (
+                <span className="flex shrink-0 items-center gap-3">
+                  {p.pageUrl && (
+                    <a
+                      href={p.pageUrl}
+                      target="_blank"
+                      rel="noreferrer noopener"
+                      aria-label={`View ${p.title} on ${platform === Platform.MODRINTH ? "Modrinth" : "CurseForge"}`}
+                      className="inline-flex items-center gap-1 text-meta text-text-muted underline underline-offset-2 hover:text-text-primary"
+                    >
+                      View page
+                      <ExternalLink className="size-3" aria-hidden />
+                    </a>
+                  )}
+                  {installed.has(p.id) || started.has(p.id) ? (
+                    <Badge tone="success" icon={<CircleCheck className="size-3" />}>
+                      {started.has(p.id) ? "Installing" : "Installed"}
+                    </Badge>
+                  ) : (
+                    <Button
+                      size="mini"
+                      disabled={install.isPending}
+                      onClick={() => install.mutate({ id: p.id, title: p.title })}
+                    >
+                      Install
+                    </Button>
+                  )}
+                </span>
+              )}
             />
           </div>
         )}

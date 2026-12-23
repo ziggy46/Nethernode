@@ -60,7 +60,7 @@ pub(crate) fn mod_loader(server: &Server) -> Option<String> {
     }
 }
 
-fn mods_dir() -> RelPath {
+pub(crate) fn mods_dir() -> RelPath {
     RelPath::parse(MODS_DIR).expect("valid path")
 }
 
@@ -90,7 +90,7 @@ async fn mod_server(
 }
 
 /// The mod files in mods/, or none if there's no mods/ yet.
-async fn mod_entries(files: &Folder) -> Result<Vec<nn_files::Entry>, FileError> {
+pub(crate) async fn mod_entries(files: &Folder) -> Result<Vec<nn_files::Entry>, FileError> {
     match files.list(&mods_dir()).await {
         Ok(entries) => Ok(entries
             .into_iter()

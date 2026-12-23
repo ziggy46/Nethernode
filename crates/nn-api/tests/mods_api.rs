@@ -412,3 +412,140 @@ async fn modpack_updates_list_and_refuse() {
         .await;
     assert_eq!(body["code"], "failed_precondition", "{body}");
 }
+
+/// Modrinth knows two of these jars; one of them is only for servers.
+async fn fake_identify(known: String, server_only: String) -> String {
+    let version = |project: &str, sha1: &str| {
+        json!({
+            "id": format!("v-{project}"), "project_id": project, "name": project,
+            "version_number": "1", "game_versions": ["1.20.1"], "loaders": ["fabric"],
+            "version_type": "release", "date_published": "2026-01-01T00:00:00Z",
+            "files": [{
+                "url": format!("https://cdn.modrinth.com/data/{project}.jar"),
+                "filename": format!("{project}.jar"), "size": 7, "primary": true,
+                "hashes": { "sha1": sha1, "sha512": "ff" },
+            }],
+        })
+    };
+    let found = json!({
+        known.clone(): version("BOTH", &known),
+        server_only.clone(): version("SERVER", &server_only),
+    });
+    let app = Router::new()
+        .route(
+            "/v2/version_files",
+            axum::routing::post(move || {
+                let found = found.clone();
+                async move { axum::Json(found) }
+            }),
+        )
+        .route(
+            "/v2/projects",
+            axum::routing::get(|| async {
+                axum::Json(json!([
+                    { "id": "BOTH", "client_side": "required" },
+                    { "id": "SERVER", "client_side": "unsupported" },
+                ]))
+            }),
+        );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    format!("http://{addr}")
+}
+
+#[tokio::test]
+async fn player_modpack_links_bundles_and_leaves_out() {
+    let sha1 = |data: &[u8]| nn_catalog::jar::sha1_hex(data).unwrap();
+    let modrinth = fake_identify(sha1(b"linked!"), sha1(b"servers")).await;
+    let catalog = nn_catalog::Catalog::new(
+        None,
+        nn_catalog::Endpoints {
+            modrinth,
+            ..Default::default()
+        },
+    );
+    let h = harness_with(Arc::new(nn_api::content::Content::new(catalog, None, None))).await;
+    let id = h.server("smp", "fabric").await;
+    let mut settings = h.store.find_server(&id).await.unwrap().unwrap().settings();
+    settings.loader_version = Some("0.16.0".into());
+    assert!(
+        h.store
+            .update_server_settings(&id, &settings)
+            .await
+            .unwrap()
+    );
+    let dir = h.servers_dir.join("smp").join("mods");
+    std::fs::write(dir.join("linked.jar"), b"linked!").unwrap();
+    std::fs::write(dir.join("server.jar"), b"servers").unwrap();
+    std::fs::write(dir.join("homemade.jar"), b"own work").unwrap();
+    std::fs::write(dir.join("off.jar.disabled"), b"off").unwrap();
+
+    let request = Request::get(format!("/api/servers/{id}/mods/pack"))
+        .header(header::COOKIE, format!("nn_session={}", h.owner))
+        .body(Body::empty())
+        .unwrap();
+    let response = h.app.clone().oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let summary: Value =
+        serde_json::from_slice(response.headers()["x-modpack-summary"].as_bytes()).unwrap();
+    assert_eq!(
+        summary,
+        json!({ "linked": 1, "bundled": 1, "server_only": 1 })
+    );
+    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+    let mut names: Vec<String> = (0..zip.len())
+        .map(|i| zip.by_index(i).unwrap().name().unwrap().into_owned())
+        .collect();
+    names.sort();
+    assert_eq!(
+        names,
+        ["modrinth.index.json", "overrides/mods/homemade.jar"]
+    );
+    let index: Value =
+        serde_json::from_reader(zip.by_name("modrinth.index.json").unwrap()).unwrap();
+    assert_eq!(index["files"].as_array().unwrap().len(), 1);
+    assert_eq!(index["files"][0]["path"], "mods/linked.jar");
+    assert_eq!(
+        index["dependencies"],
+        json!({ "minecraft": "1.20.1", "fabric-loader": "0.16.0" })
+    );
+
+    let request = Request::get(format!("/api/servers/{id}/mods/pack?format=zip"))
+        .header(header::COOKIE, format!("nn_session={}", h.owner))
+        .body(Body::empty())
+        .unwrap();
+    let response = h.app.clone().oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+    let mut names: Vec<String> = (0..zip.len())
+        .map(|i| zip.by_index(i).unwrap().name().unwrap().into_owned())
+        .collect();
+    names.sort();
+    assert_eq!(names, ["homemade.jar", "linked.jar"]);
+
+    // A refusal says why, for the page to show.
+    let vanilla = h.server("plain", "vanilla").await;
+    let request = Request::get(format!("/api/servers/{vanilla}/mods/pack"))
+        .header(header::COOKIE, format!("nn_session={}", h.owner))
+        .body(Body::empty())
+        .unwrap();
+    let response = h.app.clone().oneshot(request).await.unwrap();
+    assert_ne!(response.status(), StatusCode::OK);
+    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    let body: Value = serde_json::from_slice(&bytes).unwrap();
+    assert!(
+        body["message"]
+            .as_str()
+            .unwrap()
+            .contains("doesn't run mods")
+    );
+
+    let signed_out = Request::get(format!("/api/servers/{id}/mods/pack"))
+        .body(Body::empty())
+        .unwrap();
+    let response = h.app.clone().oneshot(signed_out).await.unwrap();
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+}

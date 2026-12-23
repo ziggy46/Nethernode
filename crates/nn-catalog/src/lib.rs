@@ -6,6 +6,7 @@
 //! down, older cached data is used rather than failing.
 
 mod cache;
+pub mod client_pack;
 pub mod content;
 mod curseforge;
 pub mod items;

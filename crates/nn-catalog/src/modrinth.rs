@@ -1,6 +1,6 @@
 //! Modrinth (public API, no key): <https://docs.modrinth.com/api/>.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use serde::Deserialize;
 use serde_json::json;
@@ -312,6 +312,28 @@ impl Catalog {
         Ok(found
             .into_iter()
             .map(|(hash, v)| (hash, version(v)))
+            .collect())
+    }
+
+    /// Which of these projects do nothing in a player's game.
+    pub async fn modrinth_server_only(&self, ids: &[String]) -> Result<HashSet<String>, Error> {
+        #[derive(Deserialize)]
+        struct Sides {
+            id: String,
+            client_side: Option<String>,
+        }
+        if ids.is_empty() {
+            return Ok(HashSet::new());
+        }
+        let request = self
+            .http
+            .get(format!("{}/v2/projects", self.endpoints.modrinth))
+            .query(&[("ids", json!(ids).to_string())]);
+        let projects: Vec<Sides> = parse_json(&self.fetch_text(request).await?)?;
+        Ok(projects
+            .into_iter()
+            .filter(|p| p.client_side.as_deref() == Some("unsupported"))
+            .map(|p| p.id)
             .collect())
     }
 

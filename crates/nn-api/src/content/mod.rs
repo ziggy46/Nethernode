@@ -1,6 +1,7 @@
 //! Modpacks, mods, and versions: the catalog, the CurseForge API key, and
 //! project icons.
 
+pub(crate) mod client_pack;
 pub(crate) mod icons;
 pub(crate) mod items;
 pub(crate) mod manual;
